@@ -36,7 +36,7 @@ from pydantic import (
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
 from pydantic_core import PydanticSerializationError, SchemaValidator, core_schema
 from pytest import LogCaptureFixture
-from typing_extensions import TypedDict
+from typing_extensions import TypeAliasType, TypedDict, TypeVar
 
 from pydantic_ai import (
     AbstractToolset,
@@ -69,7 +69,13 @@ from pydantic_ai import (
     UserError,
     UserPromptPart,
 )
-from pydantic_ai.capabilities import Capability, HandleDeferredToolCalls, IncludeToolReturnSchemas, PrepareTools
+from pydantic_ai.capabilities import (
+    Capability,
+    HandleDeferredToolCalls,
+    IncludeToolReturnSchemas,
+    PrepareTools,
+    ProcessHistory,
+)
 from pydantic_ai.exceptions import (
     ApprovalRequired,
     CallDeferred,
@@ -404,6 +410,68 @@ Error generating schema for test_tool_ctx_last.<locals>.invalid_tool:
   RunContext annotations can only be used as the first argument\
 """
     )
+
+
+CtxAlias = TypeAliasType('CtxAlias', RunContext[int])
+NestedCtxAlias = TypeAliasType('NestedCtxAlias', CtxAlias)
+BareCtxAlias = TypeAliasType('BareCtxAlias', RunContext)
+CtxT = TypeVar('CtxT')
+GenericCtxAlias = TypeAliasType('GenericCtxAlias', RunContext[CtxT], type_params=(CtxT,))
+
+
+def alias_ctx_tool(ctx: CtxAlias, x: int) -> int:
+    return x + ctx.deps
+
+
+def nested_alias_ctx_tool(ctx: NestedCtxAlias, x: int) -> int:
+    return x + ctx.deps
+
+
+def bare_alias_ctx_tool(ctx: BareCtxAlias, x: int) -> int:
+    assert isinstance(ctx.deps, int)
+    return x + ctx.deps
+
+
+def generic_alias_ctx_tool(ctx: GenericCtxAlias[int], x: int) -> int:
+    return x + ctx.deps
+
+
+@pytest.mark.parametrize(
+    'tool',
+    [alias_ctx_tool, nested_alias_ctx_tool, bare_alias_ctx_tool, generic_alias_ctx_tool],
+    ids=lambda f: f.__name__,
+)
+def test_tool_ctx_type_alias(tool: Callable[..., int]):
+    agent = Agent('test', tools=[tool], deps_type=int)
+    result = agent.run_sync('foobar', deps=5)
+    assert result.output == f'{{"{tool.__name__}":5}}'
+    assert agent._function_toolset.tools[tool.__name__].takes_ctx is True
+
+    agent = Agent(TestModel(), deps_type=int)
+    agent.tool(tool)
+    assert agent.run_sync('foobar', deps=6).output == f'{{"{tool.__name__}":6}}'
+
+
+def test_tool_ctx_type_alias_second():
+    agent = Agent(TestModel(), deps_type=int)
+
+    with pytest.raises(UserError, match='RunContext annotations can only be used as the first argument'):
+
+        @agent.tool  # pyright: ignore[reportArgumentType]
+        def invalid_tool(x: int, ctx: CtxAlias) -> str:  # pragma: no cover
+            return 'Hello'
+
+
+def test_history_processor_ctx_type_alias():
+    seen_deps: list[int] = []
+
+    def processor(ctx: CtxAlias, messages: list[ModelMessage]) -> list[ModelMessage]:
+        seen_deps.append(ctx.deps)
+        return messages
+
+    agent = Agent(TestModel(), deps_type=int, capabilities=[ProcessHistory(processor)])
+    agent.run_sync('foobar', deps=7)
+    assert seen_deps == [7]
 
 
 async def google_style_docstring(foo: int, bar: str) -> str:  # pragma: no cover

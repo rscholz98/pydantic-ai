@@ -1132,12 +1132,12 @@ def takes_run_context(callable_obj: Callable[..., Any]) -> bool:
     Raises:
         UserError: If the callable has annotations that cannot be resolved at runtime.
     """
-    from ._run_context import RunContext
+    from ._function_schema import is_call_ctx
 
     first_param_type = get_first_param_type(callable_obj)
     if first_param_type is None:
         return False
-    return first_param_type is RunContext or get_origin(first_param_type) is RunContext
+    return is_call_ctx(first_param_type)
 
 
 def get_first_param_type(callable_obj: Callable[..., Any]) -> Any | None:
